@@ -40,11 +40,12 @@
   }
 
   // Daylight scenes: a shape's own shade picks one of the four steps of its material's ramp.
-  function dayColor(sh) {
-    let r = RAMP[sh.m];
+  function dayColor(sh, P) { // P is only needed where a season recolours the land
+    const o = P && P.pal.mat && P.pal.mat[sh.m], key = o ? sh.m + P.pal.id : sh.m;
+    let r = RAMP[key];
     if (!r) { // no hand-picked ramp: hue-shift one, shadows towards blue and lights towards warm
-      const c = FL.mat[sh.m] || FL.mat.stone;
-      r = RAMP[sh.m] = [FL.mix(FL.mul(c, 0.4), [22, 24, 60], 0.3), FL.mix(FL.mul(c, 0.68), [40, 52, 96], 0.14), c, FL.mix(FL.mul(c, 1.2), [255, 246, 204], 0.22)].map(q => q.map(Math.round));
+      const c = o || FL.mat[sh.m] || FL.mat.stone;
+      r = RAMP[key] = [FL.mix(FL.mul(c, 0.4), [22, 24, 60], 0.3), FL.mix(FL.mul(c, 0.68), [40, 52, 96], 0.14), c, FL.mix(FL.mul(c, 1.2), [255, 246, 204], 0.22)].map(q => q.map(Math.round));
     }
     return r[r.length === 1 ? 0 : sh.s <= -2.4 ? 0 : sh.s <= -1 ? 1 : sh.s < 0.8 ? 2 : 3];
   }
@@ -173,6 +174,38 @@
             }
           };
         }
+      },
+      trees: {
+        tech: cfg.ttech, note: cfg.tnote,
+        create(sc) {
+          const lw = cfg.lw, lh = cfg.lh, sx = FL.W / lw, sy = FL.H / lh;
+          const low = FL.canvas(lw, lh), lx = low.getContext('2d', { willReadFrequently: true });
+          const img = lx.createImageData(lw, lh), D = img.data, S = {}, drift = new FL.Drift(sc, 90), quant = cfg.wquant || cfg.quant;
+          let layers = null, season = '', last = '';
+          function frame(step, P) { // the tree is redrawn small every step and snapped to its own few colours
+            const tree = layer(lx, lw, lh, FL.treeShapes(sc, step / cfg.fps, P), cfg.tcolor || (s => s.c), cfg.tquant || quant, !!cfg.color), fr = layers[1];
+            D.set(layers[0]);
+            for (let i = 0; i < tree.length; i += 4) if (tree[i + 3]) { D[i] = tree[i]; D[i + 1] = tree[i + 1]; D[i + 2] = tree[i + 2]; }
+            for (let i = 0; i < fr.length; i += 4) if (fr[i + 3]) { D[i] = fr[i]; D[i + 1] = fr[i + 1]; D[i + 2] = fr[i + 2]; }
+            for (const p of drift.list) {
+              const x = p.x / sx | 0, y = p.y / sy | 0; if (x < 0 || y < 0 || x >= lw || y >= lh) continue;
+              const i = (y * lw + x) * 4, c = cfg.fleck ? cfg.fleck(p) : p.c; D[i] = c[0]; D[i + 1] = c[1]; D[i + 2] = c[2];
+            }
+            lx.setTransform(1, 0, 0, 1, 0, 0); lx.putImageData(img, 0, 0);
+          }
+          return {
+            draw(ctx, cw, ch, t, dt, P) {
+              drift.step(dt, t, P);
+              if (P.pal.id !== season) { // the land changes colour with the season, so it is baked once per season
+                season = P.pal.id; last = '';
+                layers = [sc.back, sc.front].map((list, li) => layer(lx, lw, lh, list, sh => (cfg.color ? dayColor(sh, P) : FL.shade(sh, sc, P, 0.5)), (!li && cfg.bquant) || quant, !!cfg.color));
+              }
+              const k = Math.floor(t * cfg.fps) + P.pal.id + P.intensity + P.wind + P.grass + P.gusts;
+              if (k !== last) { last = k; frame(Math.floor(t * cfg.fps), P); }
+              blit(ctx, cw, ch, low, S, cfg.grid);
+            }
+          };
+        }
       }
     });
   }
@@ -185,7 +218,9 @@
     spark: (k, P) => P.pal.at(0.6 + 0.4 * k), star: [203, 219, 252], smoke: [105, 106, 106],
     wtech: 'Flow field · 160×120 · 6 colour bands · 12 fps', det: 1, dither: 0.05, mist: [232, 242, 248], drop: [255, 255, 255],
     wnote: 'The flow field is cut into six flat bands of the water colour, with an ordered dither where one band meets the next. Streaks travel along lanes that follow the river bed, so the current reads even at this size. Mist is a dither pattern, never a blend.',
-    wave: (v, P) => { for (const [th, q] of WAVE) if (v >= th) return P.pal.at(q); }
+    wave: (v, P) => { for (const [th, q] of WAVE) if (v >= th) return P.pal.at(q); },
+    ttech: 'Skeleton redrawn at 160×120 · 3-tone foliage · 12 fps',
+    tnote: 'Twelve times a second the posed trees are redrawn at 160×120 and every pixel is snapped to the handful of colours it is allowed: three tones of foliage, two of bark and one of snow, with a paler set for the trees further off. Each season swaps that little palette, and falling leaves are single pixels.'
   });
 
   make({
@@ -198,6 +233,17 @@
     wquant: (r, g, b, bay) => LCD[FL.clamp(Math.floor(Math.min(0.999, FL.lum([r, g, b]) * 1.2) * 4 - 0.3 + (bay - 0.5) * 0.6), 0, 3)], // daylight needs less gain
     wnote: 'Four greens and 4,800 pixels. Water colour is ignored, so open water sits on the two middle shades and only streaks and foam reach the lightest one. The lanes are widened so the flow still reads.',
     wave: v => (v >= 0.62 ? LCD[3] : v >= 0.4 ? LCD[2] : LCD[1]),
+    ttech: 'Skeleton redrawn at 80×60 · 4 greens · 8 fps', fleck: p => (p.kind === 'snow' ? LCD[3] : LCD[0]),
+    // the land is held to the two light greens so the tree can own the dark ones
+    bquant: (r, g, b, bay) => LCD[FL.clamp(Math.floor(Math.min(0.999, FL.lum([r, g, b]) * 1.2) * 4 - 0.3 + (bay - 0.5) * 0.6), 2, 3)],
+    tquant: (r, g, b) => nearest(LCD, r, g, b),
+    tcolor(s) { // near trees own the darkest green; the ones behind them are a flat step lighter, which is all the depth four greens allow
+      if (s.kind === 'snow') return LCD[3];
+      if (s.k === 'blade') return LCD[1];
+      const far = s.far > 0.5, i = (s.tone < 0.36 ? 0 : s.tone < 0.7 ? 1 : 2) + (s.kind === 'bloom' ? 1 : s.kind === 'needle' && s.tone >= 0.36 ? -1 : 0);
+      return s.k !== 'puff' ? LCD[far ? 1 : 0] : LCD[far ? (i < 2 ? 1 : 2) : i];
+    },
+    tnote: 'Four greens cannot show a season by colour, so it has to show in the shape: a full crown, a thinner one, bare wood. The land keeps to the two light greens and the trees take the dark ones, with the far trees a step lighter than the near; blossom is one step lighter than leaf, snow is the lightest green and falling leaves the darkest.',
     grid(ctx, cw, ch, lw, lh) {
       const cs = cw / lw; if (cs < 3) return;
       const g = Math.max(1, cs * 0.09);

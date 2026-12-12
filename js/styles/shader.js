@@ -1,6 +1,7 @@
 /* Style: GLSL shader. One shared WebGL context renders for every canvas on the page: domain-warped
-   fbm flames for fire, ribbon flow coordinates for water. The result is composited into each 2D
-   canvas with a blurred bloom pass. Falls back to the CPU fields (blurred by upscaling) without WebGL. */
+   fbm flames for fire, ribbon flow coordinates for water, and for trees a lighting pass over a flat
+   colour drawing of the tree. The result is composited into each 2D canvas with a blurred bloom
+   pass. Without WebGL it falls back to the CPU fields, or to the flat drawing. */
 (function (FL) {
   'use strict';
   const GW = 800, GH = 600, MAXE = 12, MAXS = 26, MAXB = 8, MAXF = 14, MAXR = 3;
@@ -104,7 +105,25 @@ void main(){
   float a = clamp((1. - best) * hw / (480. / uRes.x), 0., 1.); // soft edge, about a pixel and a half wide
   gl_FragColor = vec4(ramp(v) * a, a);
 }`;
-  function build(g, fs, names) { // one full-screen-triangle program; attribute 0 is shared by both
+  // Trees: uTex holds the tree drawn in flat colour. Each pixel looks for foliage towards the sun and away
+  // from it (a lit rim, a shaded one) and lets two layers of noise scroll downwind so the leaves turn.
+  const TS = `precision highp float;
+uniform sampler2D uTex; uniform vec2 uRes; uniform float uT, uWind;
+float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y); }
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes; vec4 c = texture2D(uTex, uv);
+  if (c.a < .004) { gl_FragColor = vec4(0.); return; }
+  vec2 p = vec2(uv.x * 320., (1. - uv.y) * 240.);
+  float w = abs(uWind), dir = uWind < 0. ? -1. : 1., d = 2.6 / 320.;
+  float n = noise(p * .5 + vec2(-uT * dir * (1.5 + 7. * w), uT * .5)), m = noise(p * 1.9 + vec2(-uT * dir * (3. + 11. * w), 3.));
+  float sun = texture2D(uTex, uv + vec2(-d, d * 1.333)).a, away = texture2D(uTex, uv + vec2(d, -d * 1.333)).a;
+  float l = 1. + (n - .5) * .26 + (m - .5) * (.1 + .22 * w) + (1. - sun) * .32 - (1. - away) * .24;
+  vec3 col = c.rgb * l + vec3(1., .96, .78) * pow(max(0., n * m * 1.9 - .62), 2.) * (.2 + .7 * w); // leaves showing their pale side
+  gl_FragColor = vec4(col * c.a, c.a);
+}`;
+  function build(g, fs, names) { // one full-screen-triangle program; attribute 0 is shared by all of them
     const sh = (type, src) => {
       const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s);
       if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)); return s;
@@ -151,6 +170,28 @@ void main(){
     g.drawArrays(g.TRIANGLES, 0, 3);
   }
 
+  function treeProgram() { // compiled on first use, with the one texture it reads
+    if (!glState()) return null;
+    if (G.t === undefined) {
+      G.t = null;
+      try {
+        const g = G.g, t = build(g, TS, ['uTex', 'uRes', 'uT', 'uWind']);
+        G.tex = g.createTexture(); g.bindTexture(g.TEXTURE_2D, G.tex);
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+        G.t = t;
+      } catch (err) { console.warn('Style Lab: tree shader unavailable, using the flat drawing.', err); }
+    }
+    return G.t;
+  }
+  function renderTree(flat, t, P, gw, gh) {
+    const g = G.g, U = G.t.U;
+    g.useProgram(G.t.p); g.viewport(0, 0, gw, gh);
+    g.bindTexture(g.TEXTURE_2D, G.tex); g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, true);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, flat);
+    g.uniform1i(U.uTex, 0); g.uniform2f(U.uRes, gw, gh); g.uniform1f(U.uT, t % 600); g.uniform1f(U.uWind, P.wind);
+    g.drawArrays(g.TRIANGLES, 0, 3);
+  }
   function pack(sc) { // the scene's water as flat uniform arrays, built once
     if (sc.wpack) return sc.wpack;
     const k = sc.wpack = { A: new Float32Array(MAXS * 4), B: new Float32Array(MAXS * 4), P: new Float32Array(MAXB * 4), Q: new Float32Array(MAXB * 4),
@@ -274,6 +315,35 @@ void main(){
               ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03); ctx.stroke();
             }
             const sun = ctx.createLinearGradient(0, 0, 0, FL.H); // a little air: light from above, depth below
+            sun.addColorStop(0, 'rgba(255,250,235,0.1)'); sun.addColorStop(0.55, 'rgba(255,250,235,0)'); sun.addColorStop(1, 'rgba(8,16,40,0.2)');
+            ctx.fillStyle = sun; ctx.fillRect(0, 0, FL.W, FL.H);
+          }
+        };
+      }
+    },
+    trees: {
+      tech: 'Flat pass · fragment lighting · bloom · 60 fps',
+      note: 'The tree is first drawn in flat colour, then a fragment shader lights it. Every pixel checks for foliage towards the sun and away from it, which gives the crown a bright rim and a shaded one, and two layers of noise scroll downwind so the leaves seem to turn. The pale flecks are leaves showing their undersides.',
+      create(sc) {
+        const drift = new FL.Drift(sc), flat = FL.canvas(400, 300), fx = flat.getContext('2d');
+        return {
+          draw(ctx, cw, ch, t, dt, P) {
+            const k = cw / FL.W, T = treeProgram();
+            drift.step(dt, t, P);
+            fx.setTransform(1, 0, 0, 1, 0, 0); fx.clearRect(0, 0, 400, 300); fx.setTransform(1.25, 0, 0, 1.25, 0, 0);
+            for (const s of FL.treeShapes(sc, t, P)) { fx.fillStyle = FL.rgb(s.c); FL.path(fx, s); fx.fill(); }
+            ctx.setTransform(k, 0, 0, k, 0, 0);
+            FL.fillShapes(ctx, sc.back, sc, P, 0.5, 1);
+            if (T) {
+              const sw = Math.min(GW, cw), sh = Math.round(sw * 0.75); renderTree(flat, t, P, sw, sh);
+              ctx.drawImage(G.c, 0, GH - sh, sw, sh, 0, 0, FL.W, FL.H);
+              ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.14; // bloom
+              if ('filter' in ctx) ctx.filter = `blur(${(3.5 * k).toFixed(1)}px)`;
+              ctx.drawImage(G.c, 0, GH - sh, sw, sh, 0, 0, FL.W, FL.H); ctx.restore();
+            } else ctx.drawImage(flat, 0, 0, FL.W, FL.H);
+            FL.fillShapes(ctx, sc.front, sc, P, 0.5, 1);
+            for (const p of drift.list) { ctx.fillStyle = FL.rgb(p.c, 0.9); FL.fleck(ctx, p); ctx.fill(); }
+            const sun = ctx.createLinearGradient(0, 0, 0, FL.H);
             sun.addColorStop(0, 'rgba(255,250,235,0.1)'); sun.addColorStop(0.55, 'rgba(255,250,235,0)'); sun.addColorStop(1, 'rgba(8,16,40,0.2)');
             ctx.fillStyle = sun; ctx.fillRect(0, 0, FL.W, FL.H);
           }

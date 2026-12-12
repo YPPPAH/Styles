@@ -82,7 +82,7 @@
 
   // Colour of a shape under the current fire: ambient + flickering firelight.
   FL.shade = function (sh, sc, P, flick) {
-    const b = FL.mat[sh.m] || FL.mat.stone, k = 1 + (sh.s || 0) * 0.22;
+    const b = (P.pal.mat && P.pal.mat[sh.m]) || FL.mat[sh.m] || FL.mat.stone, k = 1 + (sh.s || 0) * 0.22; // a season may recolour a material
     if (sh.m === 'ember') return P.pal.at(clamp(0.45 + 0.3 * flick + (sh.s || 0) * 0.15, 0, 1));
     if (sh.m === 'sky') return [b[0] * k, b[1] * k, b[2] * k];
     const l = P.pal.light, a = sc.amb;

@@ -117,6 +117,41 @@
           }
         };
       }
+    },
+    trees: {
+      tech: 'Stacked sheets · drop shadows · 8 fps',
+      note: 'Every limb and every puff of foliage is its own piece of paper, with a shadow under the ones big enough to lift off the page, re-posed eight times a second like a stop-motion puppet. A new season means the same pieces cut from different paper, and in winter the white ones are laid on top of the bare wood.',
+      create(sc) {
+        const drift = new FL.Drift(sc, 60);
+        let out = null, ox = null, last = '', grain = null;
+        function render(step, cw, P) {
+          const k = cw / FL.W;
+          ox.setTransform(k, 0, 0, k, 0, 0);
+          shapes(ox, sc, sc.back, k, P);
+          for (const s of FL.treeShapes(sc, step / 8, P)) {
+            const big = s.far < 0.5 && (s.k === 'puff' ? s.rx + s.ry > 7.5 : s.k === 'limb' ? s.w > 2.2 : s.kind === 'snow'); // only pieces big and near enough to lift off the page cast a shadow
+            ox.shadowColor = big ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0)'; ox.shadowBlur = big ? 1.6 * k : 0; ox.shadowOffsetY = big ? k : 0; ox.shadowOffsetX = big ? 0.4 * k : 0;
+            ox.fillStyle = FL.rgb(matte(s.c)); FL.path(ox, s); ox.fill();
+          }
+          shapes(ox, sc, sc.front, k, P);
+          for (const p of drift.list) { // what falls from the near trees floats above the page; the rest lies flat
+            const up = p.z > 0.7; ox.shadowColor = up ? 'rgba(0,0,0,0.3)' : 'rgba(0,0,0,0)'; ox.shadowBlur = up ? k : 0; ox.shadowOffsetY = up ? 0.7 * k : 0; ox.shadowOffsetX = up ? 0.3 * k : 0;
+            ox.fillStyle = FL.rgb(matte(p.c)); FL.fleck(ox, p); ox.fill();
+          }
+          sheet(ox, k, false);
+          ox.setTransform(1, 0, 0, 1, 0, 0); ox.globalCompositeOperation = 'multiply'; ox.fillStyle = grain;
+          ox.fillRect(0, 0, out.width, out.height); ox.globalCompositeOperation = 'source-over';
+        }
+        return {
+          draw(ctx, cw, ch, t, dt, P) {
+            drift.step(dt, t, P);
+            if (!out || out.width !== cw || out.height !== ch) { out = FL.canvas(cw, ch); ox = out.getContext('2d'); last = ''; grain = fibre(ox); }
+            const step = Math.floor(t * 8), key = step + P.pal.id + P.intensity + P.wind + P.grass + P.gusts;
+            if (key !== last) { last = key; render(step, cw, P); }
+            ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(out, 0, 0);
+          }
+        };
+      }
     }
   });
 })(window.FL);

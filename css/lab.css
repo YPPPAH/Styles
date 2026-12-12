@@ -1,7 +1,7 @@
 /* Style Lab
-   Layout: a section switch (Fire, Water), then one workbench (live stage beside its controls) above
-   three contact strips of thumbnails. The page stays quiet so the picture is the only thing that
-   glows; the accent follows the chosen fuel or water colour. */
+   Layout: a section switch (Fire, Water, Trees), then one workbench (live stage beside its controls)
+   above three contact strips of thumbnails. The page stays quiet so the picture is the only thing
+   that glows; the accent follows the chosen fuel, water colour or season. */
 :root {
   color-scheme: dark;
   --bg: #11140f;         /* pine black */
@@ -47,7 +47,7 @@ kbd { font-size: 0.8em; border: 1px solid var(--line); border-radius: 3px; paddi
 /* header: the name, the section switch, then what this section is */
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; }
 .top h1 { font-size: clamp(34px, 5vw, 54px); text-transform: uppercase; }
-.labs { display: flex; gap: 8px; }
+.labs { display: flex; flex-wrap: wrap; gap: 8px; }
 .lab {
   font: 800 24px/1 var(--display); text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); text-align: left;
   background: none; border: 1px solid var(--line); border-radius: 3px; padding: 9px 16px 9px 14px; cursor: pointer;

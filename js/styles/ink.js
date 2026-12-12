@@ -10,7 +10,7 @@
     metal: [164, 172, 184], pebble: [204, 200, 192], mantel: [154, 108, 74],
     zenith: [178, 204, 222], cloud: [246, 245, 240], peak: [156, 166, 188], snow: [240, 242, 244], hill: [134, 164, 128], grass: [158, 188, 118],
     fir: [80, 118, 92], leaf: [118, 162, 98], trunk: [124, 100, 82], cliff: [176, 168, 158], cave: [92, 92, 98], moss: [140, 164, 94],
-    earth: [156, 130, 104], sand: [224, 208, 166], mesa: [212, 142, 104], reed: [172, 174, 100]
+    earth: [156, 130, 104], sand: [224, 208, 166], mesa: [212, 142, 104], reed: [172, 174, 100], pond: [158, 196, 218], lime: [232, 226, 212]
   };
   const NOLINE = { ground: 1, floor: 1, char: 1, firebox: 1, zenith: 1, grass: 1, earth: 1, sand: 1, hill: 1, moss: 1 };
   const jx = (seed, i, amp) => (FL.hash2(seed + i * 17, 3) - 0.5) * amp, jy = (seed, i, amp) => (FL.hash2(seed + i * 17, 11) - 0.5) * amp;
@@ -18,7 +18,8 @@
 
   function shapes(x, list, step, P, base, solid) { // solid: each sheet first blanks the paper under it, so nothing shows through
     list.forEach((sh, i) => {
-      const w = WASH[sh.m]; if (!w && sh.m !== 'ember') return;
+      const o = WASH[sh.m] && P.pal.mat && P.pal.mat[sh.m], w = o ? FL.mix(o, [255, 255, 255], 0.28) : WASH[sh.m]; // a season may recolour the wash
+      if (!w && sh.m !== 'ember') return;
       const seed = (base + i) * 31 + step * 101, s = { p: wob(sh.p, seed, sh.d ? 0.7 : 1.3), sm: sh.sm };
       if (sh.m === 'ember') { FL.path(x, s); x.fillStyle = FL.rgb(P.pal.at(0.6), 0.75); x.fill(); return; }
       if (solid && !sh.d && !sh.bg) { FL.path(x, s); x.fillStyle = PAPER; x.fill(); }
@@ -138,6 +139,50 @@
             spray.step(dt, t, P); mist.step(dt, t, P);
             if (!out || out.width !== cw || out.height !== ch) { out = FL.canvas(cw, ch); ox = out.getContext('2d'); last = ''; grain = tooth(ox); }
             const step = Math.floor(t * 8), key = step + P.pal.id + P.intensity + P.wind + P.foam;
+            if (key !== last) { last = key; render(step, cw, P); }
+            ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(out, 0, 0);
+          }
+        };
+      }
+    },
+    trees: {
+      tech: 'Line boil · scribbled foliage · watercolour wash · 8 fps',
+      note: 'Limbs are two pen lines with a wash between them, twigs are single strokes, and every puff of foliage is a loose loop over a blot of colour. Further off the pen presses less and leaves some of the loops out. All of it is re-traced eight times a second, so even on a still day the trees are never quite at rest. In winter there is almost nothing left but line.',
+      create(sc) {
+        const drift = new FL.Drift(sc, 50);
+        let out = null, ox = null, last = '', grain = null;
+        function render(step, cw, P) {
+          const k = cw / FL.W, tq = step / 8;
+          ox.setTransform(1, 0, 0, 1, 0, 0); ox.fillStyle = PAPER; ox.fillRect(0, 0, out.width, out.height);
+          ox.setTransform(k, 0, 0, k, 0, 0); ox.lineJoin = 'round'; ox.lineCap = 'round';
+          shapes(ox, sc.back, step, P, 0, true);
+          FL.treeShapes(sc, tq, P).forEach((s, n) => {
+            const seed = 9000 + n * 37 + step * 101, near = 1 - 0.5 * s.far; // the pen presses less on what is far away
+            if (s.k === 'blade' || (s.k === 'limb' && s.w < 1.6)) { // twigs and grass: one stroke of the pen
+              ox.strokeStyle = FL.rgb(INK, s.k === 'blade' ? 0.4 : 0.8 * near); ox.lineWidth = s.k === 'blade' ? 0.45 : Math.max(0.45 * near, s.w * 0.75);
+              ox.beginPath(); ox.moveTo(s.x0, s.y0); ox.lineTo(s.x1 + jx(seed, 1, 1.1 * near), s.y1 + jy(seed, 1, 1.1 * near)); ox.stroke(); return;
+            }
+            const o = { p: wob(s.p, seed, (s.k === 'puff' ? 1.4 : 0.7) * near), sm: s.sm }, snow = s.kind === 'snow';
+            FL.path(ox, o); ox.fillStyle = PAPER; ox.fill();
+            ox.save(); ox.translate(1.1 * near, 0.8 * near); FL.path(ox, o); ox.fillStyle = FL.rgb(snow ? [255, 255, 255] : FL.mix(s.c, [255, 255, 255], 0.2), 0.62); ox.fill(); ox.restore();
+            if (s.far > 0.5 && s.k === 'puff' && s.id % 2) return; // far foliage: a wash, and a loop round every other blot
+            ox.strokeStyle = FL.rgb(INK, (snow ? 0.3 : s.k === 'puff' ? 0.55 : 0.85) * near); ox.lineWidth = (s.k === 'puff' ? 0.6 : 0.85) * (0.6 + 0.4 * near);
+            if (s.k === 'limb') { ox.beginPath(); ox.moveTo(o.p[0][0], o.p[0][1]); ox.lineTo(o.p[1][0], o.p[1][1]); ox.moveTo(o.p[3][0], o.p[3][1]); ox.lineTo(o.p[2][0], o.p[2][1]); ox.stroke(); } // sides only: no rungs across the trunk
+            else { FL.path(ox, o); ox.stroke(); }
+          });
+          shapes(ox, sc.front, step, P, 5000, true);
+          for (const p of drift.list) {
+            if (p.kind === 'snow') { ox.strokeStyle = FL.rgb(INK, 0.35); ox.lineWidth = 0.4; ox.beginPath(); ox.arc(p.x, p.y, p.sz * 0.9, 0, 6.2832); ox.stroke(); continue; }
+            ox.fillStyle = FL.rgb(FL.mix(p.c, [255, 255, 255], 0.15), 0.75); FL.fleck(ox, p); ox.fill();
+            ox.strokeStyle = FL.rgb(INK, 0.6); ox.lineWidth = 0.4; ox.stroke();
+          }
+          ox.setTransform(1, 0, 0, 1, 0, 0); ox.globalAlpha = 0.5; ox.fillStyle = grain; ox.fillRect(0, 0, out.width, out.height); ox.globalAlpha = 1;
+        }
+        return {
+          draw(ctx, cw, ch, t, dt, P) {
+            drift.step(dt, t, P);
+            if (!out || out.width !== cw || out.height !== ch) { out = FL.canvas(cw, ch); ox = out.getContext('2d'); last = ''; grain = tooth(ox); }
+            const step = Math.floor(t * 8), key = step + P.pal.id + P.intensity + P.wind + P.grass + P.gusts;
             if (key !== last) { last = key; render(step, cw, P); }
             ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(out, 0, 0);
           }

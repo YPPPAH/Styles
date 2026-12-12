@@ -124,6 +124,38 @@
           }
         };
       }
+    },
+    trees: {
+      tech: 'Brush-dab foliage · baked impasto · 60 fps',
+      note: 'The land is painted once per season. The tree goes on top wet: limbs as solid strokes, then three flat-brush dabs for every puff of foliage (two on the trees further off), each a slightly different mix of the same colour. The dabs ride on the branches, so a gust drags the paint with it.',
+      create(sc) {
+        const drift = new FL.Drift(sc, 70);
+        let B = null, key = '';
+        return {
+          draw(ctx, cw, ch, t, dt, P) {
+            drift.step(dt, t, P);
+            const k2 = cw + P.pal.id; // only a new season repaints the land
+            if (k2 !== key) { key = k2; B = bake(sc, cw, ch, P); }
+            const k = cw / FL.W;
+            ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(B.layers[0], 0, 0);
+            for (const s of FL.treeShapes(sc, t, P)) {
+              if (s.k !== 'puff') { ctx.setTransform(k, 0, 0, k, 0, 0); ctx.fillStyle = FL.rgb(s.c, 0.96); FL.path(ctx, s); ctx.fill(); continue; }
+              for (let d = 0, nd = s.far > 0.5 ? 2 : 3; d < nd; d++) { // three dabs to a puff, each its own mix; two will do for a tree far off
+                const h = FL.hash2(s.id * 3 + d, 17), a = s.rot + (h - 0.5) * 1.5 - 0.4, v = 0.86 + FL.hash2(s.id, d + 5) * 0.28;
+                const x = s.x + (FL.hash2(s.id, d) - 0.5) * s.rx * 0.9, y = s.y + (h - 0.5) * s.ry * 0.8;
+                ctx.fillStyle = `rgba(${Math.min(255, s.c[0] * v) | 0},${Math.min(255, s.c[1] * v) | 0},${Math.min(255, s.c[2] * v) | 0},0.93)`;
+                ctx.setTransform(Math.cos(a) * k, Math.sin(a) * k, -Math.sin(a) * k, Math.cos(a) * k, x * k, y * k);
+                ctx.fillRect(-s.rx * 0.78, -s.ry * 0.44, s.rx * 1.56, s.ry * 0.88);
+              }
+            }
+            ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(B.layers[1], 0, 0);
+            ctx.setTransform(k, 0, 0, k, 0, 0);
+            for (const p of drift.list) { ctx.fillStyle = FL.rgb(p.c, 0.95); FL.fleck(ctx, p); ctx.fill(); }
+            ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = B.weave;
+            ctx.fillRect(0, 0, cw, ch); ctx.globalCompositeOperation = 'source-over';
+          }
+        };
+      }
     }
   });
 })(window.FL);

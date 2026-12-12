@@ -115,6 +115,43 @@
           }
         };
       }
+    },
+    trees: {
+      tech: 'Faceted crown · flat-shaded mesh · 60 fps',
+      note: 'The land is the usual mesh of flat triangles, repainted once per season. The trees are modelled, not sampled: each puff of foliage is a five-sided gem cut into facets and lit from the upper left, so a crown keeps its shape as it sways and the facets catch the light in turn. Only the furthest trees are left uncut.',
+      create(sc) {
+        const tris = mesh(), ref = FL.canvas(RW, RH), rx = ref.getContext('2d', { willReadFrequently: true }), drift = new FL.Drift(sc, 70);
+        let stat = null, key = '';
+        function grab(list, P) {
+          rx.setTransform(1, 0, 0, 1, 0, 0); rx.clearRect(0, 0, RW, RH); rx.setTransform(RW / FL.W, 0, 0, RH / FL.H, 0, 0);
+          FL.fillShapes(rx, list, sc, P, 0.5, 1); return rx.getImageData(0, 0, RW, RH).data;
+        }
+        function bake(P, cw, ch) { // front shapes are baked in as well: nothing in these scenes stands in front of the tree's crown
+          const b = grab(sc.back.concat(sc.front), P);
+          stat = FL.canvas(cw, ch); const sx = stat.getContext('2d'); sx.setTransform(cw / FL.W, 0, 0, cw / FL.W, 0, 0);
+          for (const T of tris) { const i = at(T); facet(sx, T, [b[i], b[i + 1], b[i + 2]]); }
+        }
+        return {
+          draw(ctx, cw, ch, t, dt, P) {
+            drift.step(dt, t, P);
+            if (cw + P.pal.id !== key) { key = cw + P.pal.id; bake(P, cw, ch); }
+            const k = cw / FL.W;
+            ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(stat, 0, 0);
+            ctx.setTransform(k, 0, 0, k, 0, 0);
+            const q = { p: null };
+            for (const s of FL.treeShapes(sc, t, P)) {
+              q.p = s.p; ctx.fillStyle = FL.rgb(s.c); FL.path(ctx, q); ctx.fill(); // the plain polygon first: it also backs the hairlines between facets
+              if (s.k !== 'puff' || s.far > 0.9) continue; // the furthest trees are left uncut
+              for (let i = 0, n = s.rx + s.ry < 10 ? 5 : 2; i < 10; i += n) { // big puffs are cut into five facets round the centre, small ones into two
+                const a = s.p[i], b = s.p[(i + n) % 10], c = s.p[(i + (n >> 1)) % 10], mx = c[0] - s.x, my = c[1] - s.y, l = Math.hypot(mx, my) || 1;
+                ctx.fillStyle = FL.rgb(FL.mul(s.c, 1 + (-mx * 0.5 - my * 0.7) / l * 0.26));
+                ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(a[0], a[1]); if (n > 2) ctx.lineTo(c[0], c[1]); ctx.lineTo(b[0], b[1]); ctx.closePath(); ctx.fill();
+              }
+            }
+            for (const p of drift.list) { ctx.fillStyle = FL.rgb(p.c); kite(ctx, p.x, p.y, p.sz * 0.8); }
+          }
+        };
+      }
     }
   });
 })(window.FL);

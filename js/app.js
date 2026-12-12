@@ -20,13 +20,20 @@
     intensity: { label: 'Flow', min: 0.4, max: 1.6, words: [[0.6, 'trickle'], [0.85, 'low water'], [1.15, 'steady'], [1.4, 'high water'], [9, 'in spate']] },
     palette: 'Water', toggles: [['foam', 'Foam'], ['spray', 'Spray'], ['mist', 'Mist']], sound: 'Water sound',
     groups: [['river', 'Rivers', 'Four rivers, from a brook to a gorge'], ['waterfall', 'Waterfalls', 'Four ways for water to fall']]
+  }, {
+    id: 'trees', noun: 'tree', palettes: FL.seasons, pal: 1, start: { style: 'pixel', subject: 'oak' },
+    lede: 'Eight kinds of tree, ten ways to draw them. Pick a tree and an art style, then turn up the wind and change the season to see how each technique handles crowns that lean, flutter, shed their leaves and stand bare under snow, close up and far off.',
+    defaults: { intensity: 1, wind: 0.3, speed: 1, fall: true, gusts: true, grass: true },
+    intensity: { label: 'Canopy', min: 0.4, max: 1.6, words: [[0.6, 'sparse'], [0.85, 'thin'], [1.15, 'full'], [1.4, 'dense'], [9, 'heavy']] },
+    palette: 'Season', toggles: [['fall', 'Falling leaves'], ['gusts', 'Gusts'], ['grass', 'Grass']], sound: 'Wind sound',
+    groups: [['broadleaf', 'Broadleaves', 'Four broadleaved trees'], ['conifer', 'Conifers', 'Four conifers, one of which drops its needles']]
   }];
   for (const L of LABS) {
-    L.P = Object.assign({ pal: L.palettes[0] }, L.defaults); L.state = Object.assign({}, L.start);
+    L.P = Object.assign({ pal: L.palettes[L.pal || 0] }, L.defaults); L.state = Object.assign({}, L.start);
     L.subjects = FL.subjects.filter(s => (s.lab || 'fire') === L.id);
   }
   let lab = LABS[0], P = lab.P; // P: the one set of knobs every style reads
-  const impl = (st, id) => (id === 'water' ? st.water : st); // a style keeps one renderer per section
+  const impl = (st, id) => (id === 'fire' ? st : st[id]); // a style keeps one renderer per section
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let paused = reduce, T = 8, last = performance.now(), fps = 60, rr = 0, shown = 0;
 
@@ -149,7 +156,7 @@
   for (const k of ['intensity', 'wind', 'speed']) $('c-' + k).addEventListener('input', e => { P[k] = +e.target.value; labels(); });
   $('b-pause').addEventListener('click', () => { paused = !paused; labels(); });
   $('b-reset').addEventListener('click', () => {
-    Object.assign(P, lab.defaults, { pal: lab.palettes[0] });
+    Object.assign(P, lab.defaults, { pal: lab.palettes[lab.pal || 0] });
     for (const k of ['intensity', 'wind', 'speed']) $('c-' + k).value = P[k];
     labels();
   });
@@ -164,12 +171,13 @@
 
   // ---------- sound, all synthesised. Fire: a brown-noise roar plus random filtered pops.
   //            Water: a low roar and a hiss for falls, two wandering band-pass voices for the babble of a stream.
+  //            Trees: a band of noise that opens with every gust, and a high rustle while there are leaves to move.
   let audio = null;
   function setVolume() {
     if (!audio) return;
     const now = audio.ac.currentTime, to = (node, v) => node.gain.setTargetAtTime(v, now, 0.08), wet = lab.id === 'water';
     to(audio.master, audio.on && !paused ? 0.32 * Math.min(1.3, 0.4 + P.intensity * 0.6) : 0);
-    to(audio.fire, wet ? 0 : 1); to(audio.water, wet ? 1 : 0);
+    to(audio.fire, lab.id === 'fire' ? 1 : 0); to(audio.water, wet ? 1 : 0); to(audio.wind, lab.id === 'trees' ? 1 : 0);
     if (wet) {
       const s = FL.scene(lab.state.subject).sound;
       to(audio.roar, 0.75 * s.roar); to(audio.hiss, 0.1 * s.roar + 0.03 * s.babble);
@@ -179,7 +187,7 @@
   function startAudio() {
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
     const ac = new AC(), sr = ac.sampleRate, gain = (v, out) => { const g = ac.createGain(); g.gain.value = v; g.connect(out); return g; };
-    const master = gain(0, ac.destination), fire = gain(1, master), water = gain(0, master);
+    const master = gain(0, ac.destination), fire = gain(1, master), water = gain(0, master), wind = gain(0, master);
     const buf = ac.createBuffer(1, sr * 3, sr), d = buf.getChannelData(0);
     let b = 0; for (let i = 0; i < d.length; i++) { b = (b + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = b * 3.5; }
     const drift = d[d.length - 1] - d[0]; for (let i = 0; i < d.length; i++) d[i] -= drift * i / d.length; // loop without a click
@@ -192,7 +200,7 @@
     voice(buf, 'lowpass', 700, 1, 0.55, fire);
     const pb = ac.createBuffer(1, sr * 0.05 | 0, sr), pd = pb.getChannelData(0);
     for (let i = 0; i < pd.length; i++) pd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / pd.length, 6);
-    const a = { ac, master, fire, water, on: false, roar: voice(buf, 'lowpass', 520, 0.7, 0, water).gain, hiss: voice(white, 'bandpass', 2600, 0.6, 0, water).gain,
+    const a = { ac, master, fire, water, wind, on: false, howl: voice(white, 'bandpass', 420, 0.9, 0, wind), rustle: voice(white, 'highpass', 4200, 0.5, 0, wind), roar: voice(buf, 'lowpass', 520, 0.7, 0, water).gain, hiss: voice(white, 'bandpass', 2600, 0.6, 0, water).gain,
       voices: [voice(white, 'bandpass', 700, 7, 0, water), voice(white, 'bandpass', 1300, 9, 0, water)] };
     a.pop = function () {
       if (!a.on) return;
@@ -210,13 +218,23 @@
       for (const v of a.voices) v.filter.frequency.setTargetAtTime(380 + Math.random() * 1500, ac.currentTime, 0.035);
       setTimeout(a.babble, 70 + Math.random() * 150);
     };
+    a.blow = function () { // the wind sound follows the same gusts the tree feels
+      if (!a.on) return;
+      if (lab.id === 'trees' && !paused) {
+        const g = Math.abs(FL.gust(T, 160, P)), tr = FL.scene(lab.state.subject).hero, now = ac.currentTime;
+        const leaves = tr.sp.evergreen ? 0.5 : P.pal.dens * Math.min(1.2, P.intensity);
+        a.howl.gain.gain.setTargetAtTime(0.1 + 0.8 * g, now, 0.15); a.howl.filter.frequency.setTargetAtTime(280 + 720 * g, now, 0.2);
+        a.rustle.gain.gain.setTargetAtTime(leaves * (0.015 + 0.3 * g), now, 0.12);
+      }
+      setTimeout(a.blow, 90);
+    };
     return a;
   }
   $('b-sound').addEventListener('click', () => {
     if (!audio) audio = startAudio();
     if (!audio) { $('b-sound').textContent = 'No audio in this browser'; return; }
     audio.on = !audio.on;
-    if (audio.on) { audio.ac.resume(); audio.pop(); audio.babble(); }
+    if (audio.on) { audio.ac.resume(); audio.pop(); audio.babble(); audio.blow(); }
     $('b-sound').setAttribute('aria-pressed', String(audio.on));
     labels();
   });

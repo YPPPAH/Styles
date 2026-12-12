@@ -63,6 +63,24 @@
           }
         };
       }
+    },
+    trees: {
+      tech: 'Jointed skeleton · flat puffs · 60 fps',
+      note: 'Each tree is a handful of flat shapes: tapered limbs and rounded puffs of foliage in three tones. Nothing is shaded or outlined, so the season is carried by colour alone, distance by paler colour, and the wind by how the shapes lean and flutter.',
+      create(sc) {
+        const drift = new FL.Drift(sc);
+        return {
+          draw(ctx, cw, ch, t, dt, P) {
+            const k = cw / FL.W;
+            drift.step(dt, t, P);
+            ctx.setTransform(k, 0, 0, k, 0, 0);
+            FL.fillShapes(ctx, sc.back, sc, P, 0.5, 1);
+            for (const s of FL.treeShapes(sc, t, P)) { ctx.fillStyle = FL.rgb(s.c); FL.path(ctx, s); ctx.fill(); }
+            FL.fillShapes(ctx, sc.front, sc, P, 0.5, 1);
+            for (const p of drift.list) { ctx.fillStyle = FL.rgb(p.c); FL.fleck(ctx, p); ctx.fill(); }
+          }
+        };
+      }
     }
   });
 })(window.FL);
